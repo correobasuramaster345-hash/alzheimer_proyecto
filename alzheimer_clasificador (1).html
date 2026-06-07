@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clasificador de Alzheimer — CNN en TensorFlow.js</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.15.0/dist/tf.min.js"></script>
+  <style>
+    :root {
+      --primary:   #1a73e8;
+      --secondary: #0d47a1;
+      --accent:    #00bcd4;
+      --bg:        #f0f4ff;
+      --card:      #ffffff;
+      --text:      #1e2a3a;
+      --muted:     #6b7a8d;
+      --border:    #dde3ef;
+      --success:   #34a853;
+      --warn:      #fbbc04;
+      --danger:    #ea4335;
+
+      --c0: #4caf50;
+      --c1: #8bc34a;
+      --c2: #ff9800;
+      --c3: #f44336;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+    }
+
+    header {
+      background: linear-gradient(135deg, var(--secondary) 0%, var(--primary) 60%, var(--accent) 100%);
+      color: #fff;
+      padding: 28px 40px 24px;
+      box-shadow: 0 4px 16px rgba(26,115,232,.25);
+    }
+    header h1 { font-size: 1.75rem; font-weight: 700; letter-spacing: -.5px; }
+    header p  { font-size: .95rem; opacity: .85; margin-top: 4px; }
+
+    main {
+      max-width: 1100px;
+      margin: 32px auto;
+      padding: 0 20px;
+      display: grid;
+      grid-template-columns: 380px 1fr;
+      gap: 24px;
+    }
+
+    .card {
+      background: var(--card);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 2px 12px rgba(0,0,0,.07);
+      border: 1px solid var(--border);
+    }
+    .card h2 {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--secondary);
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card h2 span { font-size: 1.2rem; }
+
+    #drop-zone {
+      border: 2px dashed var(--primary);
+      border-radius: 12px;
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: background .2s, border-color .2s;
+      background: #f4f8ff;
+    }
+    #drop-zone:hover, #drop-zone.drag-over {
+      background: #e8f0fe;
+      border-color: var(--secondary);
+    }
+    #drop-zone .icon { font-size: 2.8rem; }
+    #drop-zone p { color: var(--muted); font-size: .9rem; margin-top: 8px; }
+    #drop-zone strong { color: var(--primary); }
+    #file-input { display: none; }
+
+    #preview-wrap { margin-top: 20px; text-align: center; display: none; }
+    #preview-wrap img {
+      max-width: 100%;
+      max-height: 260px;
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0,0,0,.15);
+    }
+    #preview-wrap p { font-size: .8rem; color: var(--muted); margin-top: 6px; }
+
+    #btn-classify {
+      display: block;
+      width: 100%;
+      margin-top: 20px;
+      padding: 14px;
+      background: linear-gradient(90deg, var(--primary), var(--accent));
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: opacity .2s, transform .1s;
+    }
+    #btn-classify:hover:not(:disabled) { opacity: .9; transform: translateY(-1px); }
+    #btn-classify:disabled { opacity: .5; cursor: not-allowed; }
+
+    #status {
+      margin-top: 14px;
+      font-size: .85rem;
+      color: var(--muted);
+      text-align: center;
+      min-height: 22px;
+    }
+    #status.loading { color: var(--primary); }
+    #status.error   { color: var(--danger); }
+    #status.ok      { color: var(--success); }
+
+    #result-section { display: none; }
+
+    .diagnosis-banner {
+      border-radius: 14px;
+      padding: 20px 24px;
+      margin-bottom: 22px;
+      color: #fff;
+    }
+    .diagnosis-banner .label-sm { font-size: .8rem; opacity: .85; }
+    .diagnosis-banner .class-name { font-size: 1.5rem; font-weight: 800; margin: 4px 0; }
+    .diagnosis-banner .confidence { font-size: 1rem; opacity: .9; }
+
+    .prob-list { display: flex; flex-direction: column; gap: 14px; }
+    .prob-item {}
+    .prob-header { display: flex; justify-content: space-between; font-size: .88rem; margin-bottom: 5px; }
+    .prob-header .cls-name { font-weight: 600; }
+    .prob-header .pct { font-weight: 700; }
+    .bar-track { background: #eef1f7; border-radius: 999px; height: 12px; overflow: hidden; }
+    .bar-fill  { height: 100%; border-radius: 999px; transition: width 1s cubic-bezier(.4,0,.2,1); }
+
+    .class-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .class-card {
+      border-radius: 10px;
+      padding: 12px 14px;
+      border-left: 4px solid;
+      background: var(--bg);
+    }
+    .class-card .name   { font-weight: 700; font-size: .88rem; }
+    .class-card .detail { font-size: .78rem; color: var(--muted); margin-top: 4px; }
+
+    @media (max-width: 780px) {
+      main { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🧠 Clasificador de Alzheimer — CNN en TensorFlow.js</h1>
+  <p>Red Neuronal Convolucional para análisis de resonancias magnéticas (MRI) cerebrales</p>
+</header>
+
+<main>
+  <!-- LEFT PANEL -->
+  <div>
+    <div class="card">
+      <h2><span>📤</span> Cargar imagen MRI</h2>
+
+      <div id="drop-zone" onclick="document.getElementById('file-input').click()">
+        <div class="icon">🧬</div>
+        <p><strong>Haz clic</strong> o arrastra aquí una imagen MRI</p>
+        <p>Formatos: PNG, JPG, JPEG · Cerebro axial</p>
+      </div>
+      <input type="file" id="file-input" accept="image/*" />
+
+      <div id="preview-wrap">
+        <img id="preview-img" src="" alt="MRI Preview" />
+        <p id="img-name"></p>
+      </div>
+
+      <button id="btn-classify" disabled>Clasificar imagen</button>
+      <div id="status">Sube una imagen MRI para comenzar</div>
+    </div>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <div>
+    <div class="card" id="result-section">
+      <h2><span>🔬</span> Resultado del diagnóstico</h2>
+      <div id="diagnosis-banner" class="diagnosis-banner">
+        <div class="label-sm">Diagnóstico detectado</div>
+        <div class="class-name" id="res-class">—</div>
+        <div class="confidence" id="res-conf">—</div>
+      </div>
+      <h2 style="margin-top:0;"><span>📈</span> Probabilidades por clase</h2>
+      <div class="prob-list" id="prob-list"></div>
+    </div>
+
+    <div class="card" style="margin-top:20px;">
+      <h2><span>🏷️</span> Clases de diagnóstico</h2>
+      <div class="class-cards">
+        <div class="class-card" style="border-color:var(--c0);">
+          <div class="name" style="color:var(--c0);">Non Demented</div>
+          <div class="detail">Sin atrofia visible. Ventrículos normales. Sin deterioro cognitivo.</div>
+        </div>
+        <div class="class-card" style="border-color:var(--c1);">
+          <div class="name" style="color:var(--c1);">Very Mild Demented</div>
+          <div class="detail">Ligera reducción hipocampal. Olvidos leves ocasionales.</div>
+        </div>
+        <div class="class-card" style="border-color:var(--c2);">
+          <div class="name" style="color:var(--c2);">Mild Demented</div>
+          <div class="detail">Atrofia hipocampal clara. Dificultad en memoria reciente.</div>
+        </div>
+        <div class="class-card" style="border-color:var(--c3);">
+          <div class="name" style="color:var(--c3);">Moderate Demented</div>
+          <div class="detail">Atrofia cortical significativa. Deterioro cognitivo avanzado.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+const IMG_SIZE    = 128;
+const CLASS_NAMES = ['Non Demented','Very Mild Demented','Mild Demented','Moderate Demented'];
+const CLASS_COLORS = ['#4caf50','#8bc34a','#ff9800','#f44336'];
+const CLASS_BG     = [
+  'linear-gradient(135deg,#388e3c,#4caf50)',
+  'linear-gradient(135deg,#558b2f,#8bc34a)',
+  'linear-gradient(135deg,#e65100,#ff9800)',
+  'linear-gradient(135deg,#b71c1c,#f44336)',
+];
+
+let model     = null;
+let imgLoaded = false;
+
+async function buildModel() {
+  const m = tf.sequential();
+  m.add(tf.layers.conv2d({ inputShape:[IMG_SIZE,IMG_SIZE,3], filters:32, kernelSize:3, padding:'same', activation:'relu' }));
+  m.add(tf.layers.maxPooling2d({ poolSize:2 }));
+  m.add(tf.layers.conv2d({ filters:64, kernelSize:3, padding:'same', activation:'relu' }));
+  m.add(tf.layers.maxPooling2d({ poolSize:2 }));
+  m.add(tf.layers.conv2d({ filters:128, kernelSize:3, padding:'same', activation:'relu' }));
+  m.add(tf.layers.maxPooling2d({ poolSize:2 }));
+  m.add(tf.layers.conv2d({ filters:128, kernelSize:3, padding:'same', activation:'relu' }));
+  m.add(tf.layers.globalAveragePooling2d({}));
+  m.add(tf.layers.dropout({ rate:0.3 }));
+  m.add(tf.layers.dense({ units:256, activation:'relu' }));
+  m.add(tf.layers.dropout({ rate:0.3 }));
+  m.add(tf.layers.dense({ units:4, activation:'softmax' }));
+  m.compile({ optimizer: tf.train.adam(0.001), loss:'categoricalCrossentropy', metrics:['accuracy'] });
+  return m;
+}
+
+function preprocessImage(imgEl) {
+  return tf.tidy(() => {
+    return tf.browser.fromPixels(imgEl)
+      .resizeBilinear([IMG_SIZE, IMG_SIZE])
+      .toFloat().div(255.0).expandDims(0);
+  });
+}
+
+async function classify() {
+  if (!model || !imgLoaded) return;
+  setStatus('Preprocesando imagen…', 'loading');
+  document.getElementById('btn-classify').disabled = true;
+  await tf.nextFrame();
+  try {
+    const imgEl  = document.getElementById('preview-img');
+    const tensor = preprocessImage(imgEl);
+    setStatus('Ejecutando inferencia CNN…', 'loading');
+    await tf.nextFrame();
+    const preds = await model.predict(tensor).data();
+    tensor.dispose();
+    const probs = Array.from(preds);
+    const best  = probs.indexOf(Math.max(...probs));
+    showResults(probs, best);
+    setStatus(`✓ Clasificación completada — ${CLASS_NAMES[best]}`, 'ok');
+  } catch (err) {
+    setStatus('Error durante la clasificación: ' + err.message, 'error');
+  } finally {
+    document.getElementById('btn-classify').disabled = false;
+  }
+}
+
+function showResults(probs, best) {
+  const section = document.getElementById('result-section');
+  section.style.display = 'block';
+  const banner = document.getElementById('diagnosis-banner');
+  banner.style.background = CLASS_BG[best];
+  document.getElementById('res-class').textContent = CLASS_NAMES[best];
+  document.getElementById('res-conf').textContent  = `Confianza: ${(probs[best]*100).toFixed(1)} %`;
+  const list = document.getElementById('prob-list');
+  list.innerHTML = '';
+  probs.forEach((p, i) => {
+    const pct = (p * 100).toFixed(1);
+    list.innerHTML += `
+      <div class="prob-item">
+        <div class="prob-header">
+          <span class="cls-name">${CLASS_NAMES[i]}</span>
+          <span class="pct" style="color:${CLASS_COLORS[i]}">${pct}%</span>
+        </div>
+        <div class="bar-track">
+          <div class="bar-fill" id="bar-${i}" style="width:0%; background:${CLASS_COLORS[i]}"></div>
+        </div>
+      </div>`;
+  });
+  setTimeout(() => {
+    probs.forEach((p, i) => {
+      document.getElementById(`bar-${i}`).style.width = `${(p*100).toFixed(1)}%`;
+    });
+  }, 50);
+  section.scrollIntoView({ behavior:'smooth', block:'start' });
+}
+
+function setStatus(msg, type='') {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.className   = type;
+}
+
+function handleFile(file) {
+  if (!file || !file.type.startsWith('image/')) {
+    setStatus('Por favor sube un archivo de imagen válido.', 'error');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = e => {
+    const img  = document.getElementById('preview-img');
+    img.src    = e.target.result;
+    img.onload = () => {
+      document.getElementById('preview-wrap').style.display = 'block';
+      document.getElementById('img-name').textContent = file.name;
+      document.getElementById('btn-classify').disabled = false;
+      imgLoaded = true;
+      setStatus('Imagen cargada. Haz clic en "Clasificar imagen".', 'ok');
+    };
+  };
+  reader.readAsDataURL(file);
+}
+
+document.getElementById('file-input').addEventListener('change', e => handleFile(e.target.files[0]));
+const dz = document.getElementById('drop-zone');
+dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag-over'); });
+dz.addEventListener('dragleave', () => dz.classList.remove('drag-over'));
+dz.addEventListener('drop', e => {
+  e.preventDefault();
+  dz.classList.remove('drag-over');
+  handleFile(e.dataTransfer.files[0]);
+});
+document.getElementById('btn-classify').addEventListener('click', classify);
+
+(async () => {
+  setStatus('Cargando modelo entrenado...', 'loading');
+  try {
+    model = tf.sequential();
+    model.add(tf.layers.conv2d({ inputShape:[IMG_SIZE,IMG_SIZE,3], filters:32, kernelSize:3, padding:"same", activation:"relu", name:"conv1" }));
+    model.add(tf.layers.maxPooling2d({ poolSize:2, name:"pool1" }));
+    model.add(tf.layers.conv2d({ filters:64, kernelSize:3, padding:"same", activation:"relu", name:"conv2" }));
+    model.add(tf.layers.maxPooling2d({ poolSize:2, name:"pool2" }));
+    model.add(tf.layers.conv2d({ filters:128, kernelSize:3, padding:"same", activation:"relu", name:"conv3" }));
+    model.add(tf.layers.maxPooling2d({ poolSize:2, name:"pool3" }));
+    model.add(tf.layers.conv2d({ filters:128, kernelSize:3, padding:"same", activation:"relu", name:"conv4" }));
+    model.add(tf.layers.globalAveragePooling2d({ name:"gap" }));
+    model.add(tf.layers.dropout({ rate:0.3, name:"drop1" }));
+    model.add(tf.layers.dense({ units:256, activation:"relu", name:"dense1" }));
+    model.add(tf.layers.dropout({ rate:0.3, name:"drop2" }));
+    model.add(tf.layers.dense({ units:4, activation:"softmax", name:"output" }));
+
+    const weightsResponse = await fetch("./tfjs_model/group1-shard1of1.bin");
+    const weightsBuffer = await weightsResponse.arrayBuffer();
+    const weightData = new Float32Array(weightsBuffer);
+
+    const shapes = [
+      [3,3,3,32],[32],
+      [3,3,32,64],[64],
+      [3,3,64,128],[128],
+      [3,3,128,128],[128],
+      [128,256],[256],
+      [256,4],[4]
+    ];
+
+    let offset = 0;
+    const trainableLayers = model.layers.filter(l => l.getWeights().length > 0);
+    for (let i = 0; i < trainableLayers.length; i++) {
+      const layer = trainableLayers[i];
+      const weights = [];
+      for (const shape of [shapes[i*2], shapes[i*2+1]]) {
+        const size = shape.reduce((a,b) => a*b, 1);
+        const data = weightData.slice(offset, offset + size);
+        weights.push(tf.tensor(data, shape));
+        offset += size;
+      }
+      layer.setWeights(weights);
+    }
+
+    setStatus("Modelo cargado. Sube una imagen MRI para clasificar.", "ok");
+  } catch(err) {
+    console.error(err);
+    setStatus("Error al cargar modelo: " + err.message, "error");
+  }
+})();
+</script>
+</body>
+</html>
